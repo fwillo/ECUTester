@@ -137,8 +137,7 @@ class _DataCollectionScreenState extends State<DataCollectionScreen> {
       MaterialPageRoute<void>(
         builder: (_) => TestResultScreen(
           serialService: widget.serialService,
-          device: widget.port.toLogDevice(),
-          portName: widget.port.name,
+          port: widget.port,
           result: result,
           startedAt: _startedAt,
           completedAt: DateTime.now(),

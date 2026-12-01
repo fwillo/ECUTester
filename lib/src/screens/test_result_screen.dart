@@ -4,16 +4,16 @@ class TestResultScreen extends StatefulWidget {
   const TestResultScreen({
     super.key,
     required this.serialService,
-    required this.device,
-    required this.portName,
+    required this.port,
     required this.result,
     required this.startedAt,
     required this.completedAt,
   });
 
   final SerialService serialService;
-  final TestLogDevice device;
-  final String portName;
+
+  /// The tested port; "New Test" reconnects to it.
+  final SerialPortInfo port;
   final TestResult result;
   final DateTime startedAt;
   final DateTime completedAt;
@@ -24,13 +24,14 @@ class TestResultScreen extends StatefulWidget {
 
 class _TestResultScreenState extends State<TestResultScreen> {
   late final Future<SavedTestLog> _saveLogFuture;
+  var _reconnecting = false;
 
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _saveLogFuture = TestLogWriter().save(
-      device: widget.device,
+      device: widget.port.toLogDevice(),
       result: widget.result,
       startedAt: widget.startedAt,
       completedAt: widget.completedAt,
@@ -41,6 +42,45 @@ class _TestResultScreenState extends State<TestResultScreen> {
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
+  }
+
+  /// Runs the same test again on the same port.
+  Future<void> _rerunTest() async {
+    setState(() => _reconnecting = true);
+    try {
+      final connection = await widget.serialService.connect(widget.port.name);
+      if (!mounted) {
+        connection.dispose();
+        return;
+      }
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => DataCollectionScreen(
+            serialService: widget.serialService,
+            port: widget.port,
+            connection: connection,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _reconnecting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Connection to ${widget.port.name} failed: $error'),
+        ),
+      );
+    }
+  }
+
+  void _openMainMenu() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            InitialProgrammingScreen(serialService: widget.serialService),
+      ),
+      (_) => false,
+    );
   }
 
   @override
@@ -58,35 +98,12 @@ class _TestResultScreenState extends State<TestResultScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    widget.portName,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white70),
-                    ),
-                    onPressed: () {
-                      Navigator.of(context).pushAndRemoveUntil(
-                        MaterialPageRoute<void>(
-                          builder: (_) => InitialProgrammingScreen(
-                            serialService: widget.serialService,
-                          ),
-                        ),
-                        (_) => false,
-                      );
-                    },
-                    icon: const Icon(Icons.replay),
-                    label: const Text('New Test'),
-                  ),
-                ],
+              Text(
+                widget.port.name,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               Expanded(
                 child: Center(
@@ -119,6 +136,68 @@ class _TestResultScreenState extends State<TestResultScreen> {
                       ),
                       const SizedBox(height: 10),
                       _LogSaveStatus(saveLogFuture: _saveLogFuture),
+                      const SizedBox(height: 28),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 16,
+                        runSpacing: 12,
+                        children: [
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: background,
+                              disabledBackgroundColor: Colors.white70,
+                              disabledForegroundColor: background,
+                              elevation: 6,
+                              shadowColor: Colors.black54,
+                              minimumSize: const Size(280, 64),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 36,
+                              ),
+                              iconSize: 28,
+                              textStyle: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: _reconnecting ? null : _rerunTest,
+                            icon: _reconnecting
+                                ? SizedBox.square(
+                                    dimension: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 3,
+                                      color: background,
+                                    ),
+                                  )
+                                : const Icon(Icons.replay),
+                            label: const Text('New Test'),
+                          ),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(
+                                color: Colors.white70,
+                                width: 1.5,
+                              ),
+                              minimumSize: const Size(0, 64),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                              ),
+                              iconSize: 24,
+                              textStyle: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: _reconnecting ? null : _openMainMenu,
+                            icon: const Icon(Icons.home_outlined),
+                            label: const Text('Main Menu'),
+                          ),
+                        ],
+                      ),
                       if (!passed) ...[
                         const SizedBox(height: 28),
                         ConstrainedBox(
