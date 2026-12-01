@@ -15,11 +15,48 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
   var _connectingPort = '';
   var _infiniteRun = false;
   String? _error;
+  Timer? _pollTimer;
+  var _polling = false;
 
   @override
   void initState() {
     super.initState();
     _refreshPorts();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _pollPorts(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Updates the port list in the background, without the loading spinner.
+  /// Skipped while connecting or while a test page is open on top.
+  Future<void> _pollPorts() async {
+    if (_polling ||
+        _loading ||
+        _connectingPort.isNotEmpty ||
+        !(ModalRoute.of(context)?.isCurrent ?? false)) {
+      return;
+    }
+    _polling = true;
+    try {
+      final ports = await widget.serialService.listPorts();
+      if (!mounted || _connectingPort.isNotEmpty) return;
+      setState(() {
+        _ports = ports;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    } finally {
+      _polling = false;
+    }
   }
 
   Future<void> _refreshPorts() async {
@@ -160,7 +197,7 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
       return _EmptyState(
         icon: Icons.usb_off,
         title: 'No ECU UART found',
-        message: 'Connect a BremerECU, then refresh.',
+        message: 'Connect a BremerECU; it appears here automatically.',
         action: FilledButton.icon(
           onPressed: _refreshPorts,
           icon: const Icon(Icons.refresh),
