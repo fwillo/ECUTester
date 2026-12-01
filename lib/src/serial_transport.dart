@@ -168,6 +168,47 @@ class LibSerialPortService implements SerialService {
   }
 }
 
+/// True if the ECU on [connection] answers a data request with a valid
+/// response (correct length prefix and CRC) within [attempts] requests.
+/// Opening a port can succeed although nothing answers on it, e.g. on the
+/// second, non-working port some devices register.
+Future<bool> probeEcuConnection(
+  EcuSerialConnection connection, {
+  int attempts = 3,
+}) async {
+  final received = <int>[];
+  for (var attempt = 0; attempt < attempts; attempt++) {
+    try {
+      received.addAll(await connection.requestFrame());
+    } catch (error) {
+      _logSerial('Probe of ${connection.portName} failed: $error');
+      return false;
+    }
+    // A late answer to an earlier request may come first, so look for a
+    // valid packet anywhere in what was received.
+    for (
+      var start = 0;
+      start + ecuResponsePacketLength <= received.length;
+      start++
+    ) {
+      final bodyLength = (received[start] << 8) | received[start + 1];
+      if (bodyLength != ecuResponseBodyLength) continue;
+      try {
+        EcuProtocol.extractResponse(
+          Uint8List.fromList(
+            received.sublist(start, start + ecuResponsePacketLength),
+          ),
+        );
+        return true;
+      } on FormatException {
+        // Not a valid packet at this position; keep looking.
+      }
+    }
+  }
+  _logSerial('No valid ECU response on ${connection.portName}');
+  return false;
+}
+
 /// Extracts the COM port names of devices with [vid]/[pid] from the output of
 /// `reg query HKLM\SYSTEM\CurrentControlSet\Enum\USB /s /v PortName`.
 /// Composite devices (key `VID_xxxx&PID_xxxx&MI_01`) are included.

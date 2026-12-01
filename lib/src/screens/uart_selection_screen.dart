@@ -18,6 +18,12 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
   Timer? _pollTimer;
   var _polling = false;
 
+  /// Ports already connected or tried automatically. A port is only tried
+  /// again after it disappeared from the list (ECU unplugged), so returning
+  /// from a test does not reconnect at once and a non-working port is not
+  /// retried every second.
+  final _autoConnectHandled = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -51,11 +57,41 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
         _ports = ports;
         _error = null;
       });
+      unawaited(_autoConnect());
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
     } finally {
       _polling = false;
+    }
+  }
+
+  /// Connects to the first listed port that answers; ports that do not
+  /// answer are skipped and the next one is tried.
+  Future<void> _autoConnect() async {
+    _autoConnectHandled.removeWhere(
+      (name) => !_ports.any((port) => port.name == name),
+    );
+    final failed = <String>[];
+    for (final port in List.of(_ports)) {
+      if (!mounted ||
+          _connectingPort.isNotEmpty ||
+          !(ModalRoute.of(context)?.isCurrent ?? false)) {
+        return;
+      }
+      if (!_autoConnectHandled.add(port.name)) continue;
+      if (await _connect(port, automatic: true)) return;
+      failed.add(port.name);
+    }
+    if (failed.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'No ECU answered on ${failed.join(', ')}. '
+            'Tap a port to try it again.',
+          ),
+        ),
+      );
     }
   }
 
@@ -77,16 +113,30 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
         setState(() => _loading = false);
       }
     }
+    if (mounted) unawaited(_autoConnect());
   }
 
-  Future<void> _connect(SerialPortInfo port) async {
+  /// Opens [port], checks that the ECU answers and starts the test. Returns
+  /// false if the port could not be opened or nothing answered. Errors are
+  /// only shown for ports the operator tapped; [_autoConnect] reports its own.
+  Future<bool> _connect(SerialPortInfo port, {bool automatic = false}) async {
     setState(() => _connectingPort = port.name);
     try {
       final connection = await widget.serialService.connect(port.name);
+      if (!await probeEcuConnection(connection)) {
+        connection.dispose();
+        if (!automatic && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No ECU answered on ${port.name}.')),
+          );
+        }
+        return false;
+      }
       if (!mounted) {
         connection.dispose();
-        return;
+        return false;
       }
+      _autoConnectHandled.add(port.name);
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => DataCollectionScreen(
@@ -97,11 +147,15 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
           ),
         ),
       );
+      return true;
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Connection failed: $error')));
+      _logSerial('Connecting to ${port.name} failed: $error');
+      if (!automatic && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Connection failed: $error')));
+      }
+      return false;
     } finally {
       if (mounted) {
         setState(() => _connectingPort = '');
@@ -197,7 +251,7 @@ class _UartSelectionScreenState extends State<UartSelectionScreen> {
       return _EmptyState(
         icon: Icons.usb_off,
         title: 'No ECU UART found',
-        message: 'Connect a BremerECU; it appears here automatically.',
+        message: 'Connect a BremerECU. It will automatically connect.',
         action: FilledButton.icon(
           onPressed: _refreshPorts,
           icon: const Icon(Icons.refresh),
