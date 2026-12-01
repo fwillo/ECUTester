@@ -130,35 +130,32 @@ class LibSerialPortService implements SerialService {
 
   /// Returns the COM port names of all currently present USB devices with
   /// the given VID/PID, as listed in Device Manager.
+  ///
+  /// Reads the registry with reg.exe instead of PowerShell/WMI, which needs
+  /// seconds to start. The USB device keys also list devices that are no
+  /// longer plugged in, so only ports Windows currently reports as present
+  /// (HARDWARE\DEVICEMAP\SERIALCOMM, via libserialport) are kept.
   Future<List<String>> _findWindowsPortsByUsbId(int vid, int pid) async {
-    String hex(int value) =>
-        value.toRadixString(16).padLeft(4, '0').toUpperCase();
-    // Win32_PnPEntity only contains present devices; the COM port name is
-    // stored in the device's "Device Parameters" registry key.
-    final script =
-        r"$ErrorActionPreference = 'SilentlyContinue'; "
-        r'Get-CimInstance Win32_PnPEntity -Filter '
-        '"PNPDeviceID LIKE \'USB\\\\VID_${hex(vid)}&PID_${hex(pid)}%\'" | '
-        r'ForEach-Object { (Get-ItemProperty '
-        r'"HKLM:\SYSTEM\CurrentControlSet\Enum\$($_.PNPDeviceID)\Device Parameters"'
-        r').PortName }';
     try {
-      final result = await Process.run('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        script,
+      final result = await Process.run('reg', [
+        'query',
+        r'HKLM\SYSTEM\CurrentControlSet\Enum\USB',
+        '/s',
+        '/v',
+        'PortName',
       ]);
-      if (result.exitCode != 0) {
+      // reg.exe exits with 1 if no key has a PortName value.
+      if (result.exitCode > 1) {
         _logSerial('Device query failed: ${result.stderr}');
       }
-      return (result.stdout as String)
-          .split(RegExp(r'\r?\n'))
-          .map((line) => line.trim())
-          .where((line) => line.toUpperCase().startsWith('COM'))
-          .toSet()
-          .toList()
-        ..sort();
+      final present = SerialPort.availablePorts
+          .map((name) => name.toUpperCase())
+          .toSet();
+      return parseWindowsUsbPortNames(
+        result.stdout as String,
+        vid,
+        pid,
+      ).where((name) => present.contains(name.toUpperCase())).toList();
     } on ProcessException catch (error) {
       _logSerial('Unable to query devices: ${error.message}');
       return const [];
@@ -169,6 +166,38 @@ class LibSerialPortService implements SerialService {
   Future<EcuSerialConnection> connect(String portName) async {
     return LibSerialConnection.open(portName);
   }
+}
+
+/// Extracts the COM port names of devices with [vid]/[pid] from the output of
+/// `reg query HKLM\SYSTEM\CurrentControlSet\Enum\USB /s /v PortName`.
+/// Composite devices (key `VID_xxxx&PID_xxxx&MI_01`) are included.
+List<String> parseWindowsUsbPortNames(String regOutput, int vid, int pid) {
+  String hex(int value) =>
+      value.toRadixString(16).padLeft(4, '0').toUpperCase();
+  final deviceKey = RegExp(
+    '\\\\VID_${hex(vid)}&PID_${hex(pid)}(?:&|\\\\)',
+    caseSensitive: false,
+  );
+  final portValue = RegExp(
+    r'^\s+PortName\s+REG_SZ\s+(\S+)\s*$',
+    caseSensitive: false,
+  );
+
+  final ports = <String>{};
+  var inMatchingKey = false;
+  for (final line in regOutput.split(RegExp(r'\r?\n'))) {
+    if (line.startsWith('HKEY_')) {
+      inMatchingKey = deviceKey.hasMatch(line);
+      continue;
+    }
+    final match = portValue.firstMatch(line);
+    if (inMatchingKey &&
+        match != null &&
+        match.group(1)!.toUpperCase().startsWith('COM')) {
+      ports.add(match.group(1)!);
+    }
+  }
+  return ports.toList()..sort();
 }
 
 class LibSerialConnection implements EcuSerialConnection {
