@@ -1,5 +1,12 @@
 part of '../../main.dart';
 
+/// Inputs kept in memory for the running program only (not saved to the
+/// settings file): they survive "New Test", but a restart clears them.
+class _SessionInputs {
+  static String hwRevision = '';
+  static String openBltVersion = defaultOpenBltVersion;
+}
+
 class InitialProgrammingScreen extends StatefulWidget {
   const InitialProgrammingScreen({super.key, required this.serialService});
 
@@ -17,9 +24,11 @@ class _InitialProgrammingScreenState extends State<InitialProgrammingScreen> {
   final _firmwarePathController = TextEditingController();
   final _calibrationPathController = TextEditingController();
   final _flashAddressController = TextEditingController(text: '0x08000000');
-  final _hwRevisionController = TextEditingController();
+  final _hwRevisionController = TextEditingController(
+    text: _SessionInputs.hwRevision,
+  );
   final _openBltVersionController = TextEditingController(
-    text: defaultOpenBltVersion,
+    text: _SessionInputs.openBltVersion,
   );
   final _programmer = const Stm32CubeProgrammer();
   final _settingsStore = ProgrammingSettingsStore();
@@ -43,7 +52,14 @@ class _InitialProgrammingScreenState extends State<InitialProgrammingScreen> {
     _flashAddressController.addListener(_clearProgrammingResult);
     _hwRevisionController.addListener(_clearProgrammingResult);
     _openBltVersionController.addListener(_clearProgrammingResult);
+    _hwRevisionController.addListener(_rememberSessionInputs);
+    _openBltVersionController.addListener(_rememberSessionInputs);
     _loadSettings();
+  }
+
+  void _rememberSessionInputs() {
+    _SessionInputs.hwRevision = _hwRevisionController.text;
+    _SessionInputs.openBltVersion = _openBltVersionController.text;
   }
 
   Future<void> _loadSettings() async {
@@ -80,6 +96,8 @@ class _InitialProgrammingScreenState extends State<InitialProgrammingScreen> {
     _flashAddressController.removeListener(_clearProgrammingResult);
     _hwRevisionController.removeListener(_clearProgrammingResult);
     _openBltVersionController.removeListener(_clearProgrammingResult);
+    _hwRevisionController.removeListener(_rememberSessionInputs);
+    _openBltVersionController.removeListener(_rememberSessionInputs);
     _programmerPathController.dispose();
     _firmwarePathController.dispose();
     _calibrationPathController.dispose();
@@ -177,9 +195,15 @@ class _InitialProgrammingScreenState extends State<InitialProgrammingScreen> {
         _lastResult = result;
         _error = !result.flashSucceeded
             ? 'STM32CubeProgrammer exited with code ${result.exitCode}.'
-            : result.otpError != null
-            ? 'Firmware programmed and verified, but writing the HW revision '
-                  'to OTP failed: ${result.otpError}'
+            : result.otpError != null || result.resetError != null
+            ? [
+                'Firmware programmed and verified, but:',
+                if (result.otpError != null)
+                  '• Writing the HW revision to OTP failed: ${result.otpError}',
+                if (result.resetError != null)
+                  '• ${result.resetError} Power-cycle the ECU before the '
+                      'UART test.',
+              ].join('\n')
             : null;
       });
 

@@ -140,11 +140,11 @@ class EcuFrame {
 
 enum EcuMetric {
   rpm('RPM', 'RPM', 990, 1010, 0),
-  coolant('CLT', 'C', 65.6, 67.8, 1),
-  map('MAP', 'kPa', 45.0, 45.8, 1),
-  acceleratorPedal('Accelerator Pedal', '%', 12.0, 14.0, 1),
+  coolant('CLT', 'C', 64.5, 67.8, 1),
+  map('MAP', 'kPa', 45.0, 46.2, 1),
+  acceleratorPedal('Accelerator Pedal', '%', 12.0, 14.5, 1),
   vBatt('VBatt', 'V', 11, 13, 2, minInclusive: false, maxInclusive: false),
-  iat('IAT', 'C', 5, 6, 1, minInclusive: false, maxInclusive: false);
+  iat('IAT', 'C', 4.5, 7.5, 1, minInclusive: false, maxInclusive: false);
 
   const EcuMetric(
     this.label,

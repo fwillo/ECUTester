@@ -75,18 +75,25 @@ class ProgrammingLogWriter {
       ..writeln(
         '# UID read exit code,${_csv(result.uidReadExitCode.toString())}',
       )
+      ..writeln('# BOR level command,${_csv(result.borCommandLine)}')
       ..writeln('# Programming command,${_csv(result.commandLine)}')
       ..writeln('# Programming exit code,${_csv(result.exitCode.toString())}')
       ..writeln('# HW revision,${_csv(result.hwRevision)}')
       ..writeln('# OpenBLT version,${_csv(result.openBltVersion)}')
       ..writeln('# OTP result,${_csv(_otpResultText(result))}')
+      ..writeln('# Reset command,${_csv(result.resetCommandLine)}')
+      ..writeln('# Reset result,${_csv(_resetResultText(result))}')
       ..writeln()
       ..writeln('section,stream,line')
       ..write(_outputRows('uid_read', 'stdout', result.uidReadStdout))
       ..write(_outputRows('uid_read', 'stderr', result.uidReadStderr))
+      ..write(_outputRows('bor_level', 'stdout', result.borStdout))
+      ..write(_outputRows('bor_level', 'stderr', result.borStderr))
       ..write(_outputRows('programming', 'stdout', result.stdout))
       ..write(_outputRows('programming', 'stderr', result.stderr))
-      ..write(_outputRows('otp_hw_revision', 'log', result.otpTranscript));
+      ..write(_outputRows('otp_hw_revision', 'log', result.otpTranscript))
+      ..write(_outputRows('hard_reset', 'stdout', result.resetStdout))
+      ..write(_outputRows('hard_reset', 'stderr', result.resetStderr));
     return buffer.toString();
   }
 }
@@ -96,6 +103,12 @@ String _otpResultText(ProgrammingResult result) {
   if (result.hwRevisionSkipped) return 'SKIPPED: disabled by the user';
   if (result.otpError != null) return 'FAIL: ${result.otpError}';
   return 'PASS: ${result.otpResult?.summary ?? ''}';
+}
+
+String _resetResultText(ProgrammingResult result) {
+  if (!result.flashSucceeded) return 'SKIPPED';
+  if (result.resetError != null) return 'FAIL: ${result.resetError}';
+  return 'PASS';
 }
 
 String _outputRows(String section, String stream, String output) {

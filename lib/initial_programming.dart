@@ -8,6 +8,10 @@ const int calibrationPrimaryAddress = 0x08100000;
 const int calibrationBackupAddress = 0x08140000;
 const int calibrationSectorSize = 0x40000;
 
+/// Option byte value for brown-out reset level 1 (VBOR1) on the STM32F76x/77x
+/// (BOR_LEV: 0x0 = level 3, 0x1 = level 2, 0x2 = level 1, 0x3 = off).
+const String borLevel1OptionByte = 'BOR_LEV=0x2';
+
 enum DebugInterface {
   swd('SWD'),
   jtag('JTAG');
@@ -55,10 +59,17 @@ class ProgrammingResult {
     required this.uidReadExitCode,
     required this.uidReadStdout,
     required this.uidReadStderr,
+    this.borCommandLine = '',
+    this.borStdout = '',
+    this.borStderr = '',
     required this.commandLine,
     required this.exitCode,
     required this.stdout,
     required this.stderr,
+    this.resetCommandLine = '',
+    this.resetStdout = '',
+    this.resetStderr = '',
+    this.resetError,
     this.hwRevision = '',
     this.openBltVersion = '',
     this.hwRevisionSkipped = false,
@@ -74,10 +85,20 @@ class ProgrammingResult {
   final int uidReadExitCode;
   final String uidReadStdout;
   final String uidReadStderr;
+  final String borCommandLine;
+  final String borStdout;
+  final String borStderr;
   final String commandLine;
   final int exitCode;
   final String stdout;
   final String stderr;
+
+  /// Hardware reset after flashing and the OTP step. Empty if flashing
+  /// failed (no reset is attempted then).
+  final String resetCommandLine;
+  final String resetStdout;
+  final String resetStderr;
+  final String? resetError;
   final String hwRevision;
   final String openBltVersion;
   final bool hwRevisionSkipped;
@@ -86,17 +107,21 @@ class ProgrammingResult {
   final String? otpError;
 
   bool get flashSucceeded => exitCode == 0;
-  bool get succeeded => flashSucceeded && otpError == null;
+  bool get succeeded =>
+      flashSucceeded && otpError == null && resetError == null;
 }
 
-class UniqueIdReadException implements Exception {
-  const UniqueIdReadException({
+/// A CLI step before flashing failed; nothing was flashed.
+class CubeProgrammerStepException implements Exception {
+  const CubeProgrammerStepException({
+    required this.summary,
     required this.commandLine,
     required this.exitCode,
     required this.stdout,
     required this.stderr,
   });
 
+  final String summary;
   final String commandLine;
   final int exitCode;
   final String stdout;
@@ -105,7 +130,7 @@ class UniqueIdReadException implements Exception {
   @override
   String toString() {
     final details = [
-      'Unable to read STM32 unique ID before programming.',
+      summary,
       'Command: $commandLine',
       'Exit code: $exitCode',
       if (stdout.trim().isNotEmpty) stdout.trim(),
@@ -113,6 +138,15 @@ class UniqueIdReadException implements Exception {
     ].join('\n');
     return details;
   }
+}
+
+class UniqueIdReadException extends CubeProgrammerStepException {
+  const UniqueIdReadException({
+    required super.commandLine,
+    required super.exitCode,
+    required super.stdout,
+    required super.stderr,
+  }) : super(summary: 'Unable to read STM32 unique ID before programming.');
 }
 
 class Stm32CubeProgrammer {
@@ -206,6 +240,31 @@ class Stm32CubeProgrammer {
 
     emit('\nDevice ID: $deviceId\n\n');
 
+    // Brown-out reset level 1 before flashing. If this fails, nothing is
+    // flashed.
+    final borArguments = buildBorLevelArguments(request);
+    final borCommandLine = formatCommand(executablePath, borArguments);
+    emit('$borCommandLine\n\n');
+    final borProcessResult = await runStreamingProcess(
+      executablePath,
+      borArguments,
+      onOutput,
+    );
+    final borStdout = stripAnsiEscapeCodes(borProcessResult.stdout.toString());
+    final borStderr = stripAnsiEscapeCodes(borProcessResult.stderr.toString());
+    if (_cliFailed(borProcessResult.exitCode, borStdout, borStderr)) {
+      throw CubeProgrammerStepException(
+        summary: 'Unable to set the BOR level to 1; nothing was flashed.',
+        commandLine: borCommandLine,
+        exitCode: borProcessResult.exitCode,
+        stdout: borStdout,
+        stderr: borStderr,
+      );
+    }
+    emit('\n');
+
+    // No reset here: the OTP step follows directly; the hardware reset
+    // comes at the end.
     final arguments = buildArguments(request);
     final commandLine = formatCommand(executablePath, arguments);
     emit('$commandLine\n\n');
@@ -241,6 +300,31 @@ class Stm32CubeProgrammer {
       otpTranscript = otp.transcript;
     }
 
+    // Hardware reset whenever flashing succeeded, even if the OTP step
+    // failed, so the new firmware starts.
+    var resetCommandLine = '';
+    var resetStdout = '';
+    var resetStderr = '';
+    String? resetError;
+    if (result.exitCode == 0) {
+      emit('\n--- Hardware reset ---\n\n');
+      final resetArguments = buildHardResetArguments(request);
+      resetCommandLine = formatCommand(executablePath, resetArguments);
+      emit('$resetCommandLine\n\n');
+      final resetProcessResult = await runStreamingProcess(
+        executablePath,
+        resetArguments,
+        onOutput,
+      );
+      resetStdout = stripAnsiEscapeCodes(resetProcessResult.stdout.toString());
+      resetStderr = stripAnsiEscapeCodes(resetProcessResult.stderr.toString());
+      if (_cliFailed(resetProcessResult.exitCode, resetStdout, resetStderr)) {
+        resetError =
+            'Hardware reset failed (exit code ${resetProcessResult.exitCode}).';
+        emit('\nReset error: $resetError\n');
+      }
+    }
+
     return ProgrammingResult(
       deviceId: deviceId,
       startedAt: startedAt,
@@ -249,10 +333,17 @@ class Stm32CubeProgrammer {
       uidReadExitCode: uidReadProcessResult.exitCode,
       uidReadStdout: uidReadStdout,
       uidReadStderr: uidReadStderr,
+      borCommandLine: borCommandLine,
+      borStdout: borStdout,
+      borStderr: borStderr,
       commandLine: commandLine,
       exitCode: result.exitCode,
       stdout: stripAnsiEscapeCodes(result.stdout.toString()),
       stderr: stripAnsiEscapeCodes(result.stderr.toString()),
+      resetCommandLine: resetCommandLine,
+      resetStdout: resetStdout,
+      resetStderr: resetStderr,
+      resetError: resetError,
       hwRevision: request.skipHwRevision ? '' : request.hwRevision,
       openBltVersion: request.skipHwRevision ? '' : request.openBltVersion,
       hwRevisionSkipped: request.skipHwRevision,
@@ -279,9 +370,26 @@ class Stm32CubeProgrammer {
       request.calibrationPath.trim(),
       _hexAddress(calibrationBackupAddress),
       '-v',
-      '-rst',
     ];
   }
+
+  static List<String> buildBorLevelArguments(ProgrammingRequest request) {
+    return [
+      '-c',
+      'port=${request.interface.cliValue}',
+      'mode=UR',
+      '-ob',
+      borLevel1OptionByte,
+    ];
+  }
+
+  static List<String> buildHardResetArguments(ProgrammingRequest request) {
+    return ['-c', 'port=${request.interface.cliValue}', 'mode=UR', '-hardRst'];
+  }
+
+  // CubeProgrammer sometimes reports errors with exit code 0.
+  static bool _cliFailed(int exitCode, String stdout, String stderr) =>
+      exitCode != 0 || '$stdout$stderr'.contains('Error:');
 
   static void validateFlashLayout({
     required int firmwareAddress,

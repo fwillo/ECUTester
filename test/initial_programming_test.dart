@@ -29,7 +29,32 @@ void main() {
       '/tmp/calibration.bin',
       '0x08140000',
       '-v',
-      '-rst',
+    ]);
+  });
+
+  test('builds BOR level 1 and hardware reset arguments', () {
+    const request = ProgrammingRequest(
+      executablePath: '/Applications/ST/STM32_Programmer_CLI',
+      firmwarePath: '/tmp/initial.bin',
+      calibrationPath: '/tmp/calibration.bin',
+      interface: DebugInterface.jtag,
+      flashAddress: '0x08000000',
+      hwRevision: 'Rev 1.14',
+      openBltVersion: '1.16.0',
+    );
+
+    expect(Stm32CubeProgrammer.buildBorLevelArguments(request), [
+      '-c',
+      'port=JTAG',
+      'mode=UR',
+      '-ob',
+      'BOR_LEV=0x2',
+    ]);
+    expect(Stm32CubeProgrammer.buildHardResetArguments(request), [
+      '-c',
+      'port=JTAG',
+      'mode=UR',
+      '-hardRst',
     ]);
   });
 
