@@ -12,34 +12,6 @@ TextStyle? _monospace(TextStyle? style) => style?.copyWith(
   fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier New', 'monospace'],
 );
 
-class _ResultChip extends StatelessWidget {
-  const _ResultChip({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white24),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Text(
-          '$label $value',
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _StatusStrip extends StatelessWidget {
   const _StatusStrip({
     required this.frames,

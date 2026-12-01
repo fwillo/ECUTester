@@ -83,6 +83,34 @@ class _TestResultScreenState extends State<TestResultScreen> {
     );
   }
 
+  /// The failure reasons with the measured average in bold. Built from the
+  /// metrics (same wording as [TestResult.failureReasons]); falls back to the
+  /// plain reasons when no values were measured.
+  List<TextSpan> _failureReasonSpans() {
+    final averages = widget.result.averages;
+    if (averages.isEmpty) {
+      return [
+        for (final reason in widget.result.failureReasons)
+          TextSpan(text: reason),
+      ];
+    }
+    return [
+      for (final metric in EcuMetric.values)
+        if (averages[metric] case final average?
+            when !metric.isPassing(average))
+          TextSpan(
+            children: [
+              TextSpan(text: '${metric.label} average '),
+              TextSpan(
+                text: metric.format(average),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              TextSpan(text: ' outside ${metric.rangeLabel}'),
+            ],
+          ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final passed = widget.result.passed;
@@ -105,176 +133,184 @@ class _TestResultScreenState extends State<TestResultScreen> {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              // Centered while it fits; scrolls instead of overflowing on
+              // small screens with many failure reasons.
               Expanded(
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        passed ? Icons.check_circle : Icons.cancel,
-                        color: Colors.white,
-                        size: 112,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
                       ),
-                      const SizedBox(height: 24),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          passed ? 'PASS' : 'FAIL',
-                          style: Theme.of(context).textTheme.displayLarge
-                              ?.copyWith(
-                                color: Colors.white,
-                                fontSize: 104,
-                                fontWeight: FontWeight.w900,
-                              ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        '${widget.result.frames.length} frames collected',
-                        style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(color: Colors.white),
-                      ),
-                      const SizedBox(height: 10),
-                      _LogSaveStatus(saveLogFuture: _saveLogFuture),
-                      const SizedBox(height: 28),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 16,
-                        runSpacing: 12,
-                        children: [
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: background,
-                              disabledBackgroundColor: Colors.white70,
-                              disabledForegroundColor: background,
-                              elevation: 6,
-                              shadowColor: Colors.black54,
-                              minimumSize: const Size(280, 64),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 36,
-                              ),
-                              iconSize: 28,
-                              textStyle: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.w800),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              passed ? Icons.check_circle : Icons.cancel,
+                              color: Colors.white,
+                              size: 112,
                             ),
-                            onPressed: _reconnecting ? null : _rerunTest,
-                            icon: _reconnecting
-                                ? SizedBox.square(
-                                    dimension: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 3,
-                                      color: background,
+                            const SizedBox(height: 24),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                passed ? 'PASS' : 'FAIL',
+                                style: Theme.of(context).textTheme.displayLarge
+                                    ?.copyWith(
+                                      color: Colors.white,
+                                      fontSize: 104,
+                                      fontWeight: FontWeight.w900,
                                     ),
-                                  )
-                                : const Icon(Icons.replay),
-                            label: const Text('New Test'),
-                          ),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: const BorderSide(
-                                color: Colors.white70,
-                                width: 1.5,
-                              ),
-                              minimumSize: const Size(0, 64),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 28,
-                              ),
-                              iconSize: 24,
-                              textStyle: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
-                            onPressed: _reconnecting ? null : _openMainMenu,
-                            icon: const Icon(Icons.home_outlined),
-                            label: const Text('Main Menu'),
-                          ),
-                        ],
-                      ),
-                      if (!passed) ...[
-                        const SizedBox(height: 28),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.white24),
+                            const SizedBox(height: 18),
+                            Text(
+                              '${widget.result.frames.length} frames collected',
+                              style: Theme.of(context).textTheme.headlineSmall
+                                  ?.copyWith(color: Colors.white),
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Failure reason',
-                                    style: Theme.of(context)
+                            const SizedBox(height: 10),
+                            _LogSaveStatus(saveLogFuture: _saveLogFuture),
+                            const SizedBox(height: 28),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 16,
+                              runSpacing: 12,
+                              children: [
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: background,
+                                    disabledBackgroundColor: Colors.white70,
+                                    disabledForegroundColor: background,
+                                    elevation: 6,
+                                    shadowColor: Colors.black54,
+                                    minimumSize: const Size(280, 64),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 36,
+                                    ),
+                                    iconSize: 28,
+                                    textStyle: Theme.of(context)
                                         .textTheme
                                         .titleLarge
-                                        ?.copyWith(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
-                                  const SizedBox(height: 12),
-                                  for (final reason
-                                      in widget.result.failureReasons)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Icon(
-                                            Icons.error_outline,
-                                            color: Colors.white,
-                                            size: 20,
+                                  onPressed: _reconnecting ? null : _rerunTest,
+                                  icon: _reconnecting
+                                      ? SizedBox.square(
+                                          dimension: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 3,
+                                            color: background,
                                           ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Text(
-                                              reason,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodyLarge
-                                                  ?.copyWith(
-                                                    color: Colors.white,
+                                        )
+                                      : const Icon(Icons.replay),
+                                  label: const Text('New Test'),
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(
+                                      color: Colors.white70,
+                                      width: 1.5,
+                                    ),
+                                    minimumSize: const Size(0, 64),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 28,
+                                    ),
+                                    iconSize: 24,
+                                    textStyle: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: _reconnecting
+                                      ? null
+                                      : _openMainMenu,
+                                  icon: const Icon(Icons.home_outlined),
+                                  label: const Text('Main Menu'),
+                                ),
+                              ],
+                            ),
+                            if (!passed) ...[
+                              const SizedBox(height: 28),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 760,
+                                ),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: Colors.white24),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(20),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Failure reason',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleLarge
+                                              ?.copyWith(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        for (final reason
+                                            in _failureReasonSpans())
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 8,
+                                            ),
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                const Icon(
+                                                  Icons.error_outline,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Text.rich(
+                                                    reason,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodyLarge
+                                                        ?.copyWith(
+                                                          color: Colors.white,
+                                                        ),
                                                   ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                        ],
-                                      ),
+                                      ],
                                     ),
-                                ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
+                            ],
+                          ],
                         ),
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 14,
-                runSpacing: 10,
-                children: [
-                  for (final metric in EcuMetric.values)
-                    _ResultChip(
-                      label: metric.label,
-                      value: widget.result.averages[metric] == null
-                          ? '--'
-                          : metric.format(widget.result.averages[metric]!),
-                    ),
-                ],
               ),
             ],
           ),
